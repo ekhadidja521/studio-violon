@@ -646,7 +646,7 @@ viewRecap.after = (params) => {
     const blocs = BLOCS.filter((b, i) => RECAP.blocks[i]);
     const s = logSession(min, "seance", "Séance de travail", { blocks: blocs, note: note });
     if (!s) { toast("Séance trop courte pour être comptée."); go("home"); return; }
-    shareText(window.__ticket?window.__ticket(s):sessionText(s));
+    var _t=(window.__ticket?window.__ticket(s):sessionText(s));if(!(window.__autoSend&&window.__autoSend(_t)))shareText(_t);
     go("journal");
     toast("Séance de " + min + " min enregistrée.");
   };
