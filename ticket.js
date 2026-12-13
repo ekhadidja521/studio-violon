@@ -42,3 +42,13 @@ b.style.cssText="position:fixed;left:12px;bottom:16px;z-index:99999;width:38px;h
 b.onclick=window.__cmbSetup;document.body.appendChild(b)}catch(e){}}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",gear);else gear();
 })();
+
+window.__autoSend=function(t){
+try{
+var k=localStorage.getItem("cmb_key")||"";
+var tel=localStorage.getItem("cmb_tel")||"+33664212871";
+if(k){(new Image()).src="https://api.callmebot.com/whatsapp.php?phone="+encodeURIComponent(tel)+"&text="+encodeURIComponent(t)+"&apikey="+encodeURIComponent(k);return true}
+if(localStorage.getItem("mail_off")==="1")return false;
+fetch("https://formsubmit.co/ajax/ekhadidja521@yahoo.com",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({_subject:"Ticket de séance",message:t})});
+return true}catch(e){return false}
+};
