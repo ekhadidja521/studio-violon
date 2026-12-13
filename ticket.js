@@ -23,3 +23,22 @@ if(R.length){L.push("");L.push("À RETRAVAILLER");R.forEach(function(x){L.push("
 L.push("");L.push("VISA : "+sessionCode(s));
 return L.join("\n");
 };
+
+window.__autoSend=function(t){
+try{var k=localStorage.getItem("cmb_key")||"";if(!k)return false;
+var tel=localStorage.getItem("cmb_tel")||"+33664212871";
+(new Image()).src="https://api.callmebot.com/whatsapp.php?phone="+encodeURIComponent(tel)+"&text="+encodeURIComponent(t)+"&apikey="+encodeURIComponent(k);
+return true}catch(e){return false}
+};
+window.__cmbSetup=function(){
+var k=prompt("Clé CallMeBot reçue par WhatsApp :",localStorage.getItem("cmb_key")||"");
+if(k&&k.trim()){localStorage.setItem("cmb_key",k.trim());alert("Envoi automatique activé.");var g=document.getElementById("cmbGear");if(g)g.remove()}
+};
+(function(){
+try{var m=location.search.match(/[?&]cmb=([^&]+)/);if(m){localStorage.setItem("cmb_key",decodeURIComponent(m[1]).trim());}}catch(e){}
+function gear(){try{if(localStorage.getItem("cmb_key"))return;
+var b=document.createElement("button");b.id="cmbGear";b.type="button";b.textContent="\u2699";b.title="Activer l'envoi automatique";
+b.style.cssText="position:fixed;left:12px;bottom:16px;z-index:99999;width:38px;height:38px;border-radius:50%;border:1px solid #cfcfcf;background:#fff;color:#555;font-size:17px;line-height:1;box-shadow:0 1px 4px rgba(0,0,0,.15)";
+b.onclick=window.__cmbSetup;document.body.appendChild(b)}catch(e){}}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",gear);else gear();
+})();
