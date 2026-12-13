@@ -273,10 +273,11 @@ const BULLETIN = {
 };
 
 /* ---------- séances ---------- */
-function logSession(minutes, module, label) {
+function logSession(minutes, module, label, extra) {
   minutes = Math.round(minutes);
   if (!minutes || minutes < 1) return null;
-  const s = { id: uid(), date: todayISO(), minutes: minutes, module: module, label: label || "" };
+  const s = { id: uid(), date: todayISO(), at: Date.now(), minutes: minutes, module: module, label: label || "" };
+  if (extra) Object.assign(s, extra);
   S.sessions.push(s); save();
   return s;
 }
@@ -337,7 +338,7 @@ function render() {
   CLEANUPS.forEach(function(f){try{f()}catch(e){}}); CLEANUPS = [];
   const v = $("#view");
   const r = ROUTE;
-  const map = { home: viewHome, bulletin: viewBulletin, pieces: viewPieces, piece: viewPiece, pieceNew: viewPieceNew, quiz: viewQuiz, quizRun: viewQuizRun, studio: viewStudio, progress: viewProgress, plan: viewPlan, session: viewSession };
+  const map = { home: viewHome, bulletin: viewBulletin, pieces: viewPieces, piece: viewPiece, pieceNew: viewPieceNew, quiz: viewQuiz, quizRun: viewQuizRun, studio: viewStudio, progress: viewProgress, plan: viewPlan, session: viewSession, recap: viewRecap, journal: viewJournal };
   const fn = map[r.name] || viewHome;
   v.innerHTML = fn(r.params || {});
   const active = ["home", "bulletin", "plan", "record"].includes(r.name) ? "home" : (["pieces", "piece", "pieceNew"].includes(r.name) ? "pieces" : (["quiz", "quizRun"].includes(r.name) ? "quiz" : (r.name === "studio" ? "studio" : "progress")));
@@ -375,6 +376,7 @@ function viewHome() {
     + '<div class="item" data-go="pieces"><div class="thumb ph">♪</div><div style="flex:1"><div class="t">Mes partitions</div><div class="s">' + S.pieces.length + ' morceau' + (S.pieces.length > 1 ? "x" : "") + ' · photos et tempo</div></div><div style="color:var(--amber)">›</div></div>'
     + '<div class="item" data-go="quiz"><div class="thumb ph">?</div><div style="flex:1"><div class="t">Quiz de formation musicale</div><div class="s">Notes, rythme, tonalités, oreille</div></div><div style="color:var(--amber)">›</div></div>'
     + '<div class="item" data-go="studio"><div class="thumb ph">◎</div><div style="flex:1"><div class="t">Studio</div><div class="s">Accordeur, enregistrement, métronome, voix</div></div><div style="color:var(--amber)">›</div></div>'
+    + '<div class="item" data-go="journal"><div class="thumb ph">✓</div><div style="flex:1"><div class="t">Journal des séances</div><div class="s">Horodaté, à envoyer par WhatsApp</div></div><div style="color:var(--amber)">›</div></div>'
     + '</div>'
     + '<div class="card" style="margin-top:14px"><div class="spread"><div><div class="t" style="font-weight:600">Mon bulletin</div><div class="s muted tiny">1er trimestre 2026-2027</div></div><button class="btn sm ghost" data-go="bulletin">Ouvrir</button></div></div>';
 }
@@ -537,7 +539,7 @@ function viewSession() {
   return header("Séance", "Le temps compte, la régularité compte plus encore.")
     + '<div class="card center"><div class="brand">Temps de travail</div><div class="serif" id="clock" style="font-size:58px;line-height:1.1;font-variant-numeric:tabular-nums">' + clockText(t) + '</div>'
     + '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn primary" id="timerBtn">' + (t.running ? "Pause" : (t.acc > 0 ? "Reprendre" : "Démarrer")) + '</button><button class="btn ghost" id="timerStop">Terminer</button></div>'
-    + '<p class="tiny muted" style="margin:12px 0 0">Objectif : 20 à 30 minutes. À la fin, la séance est ajoutée à tes progrès.</p></div>'
+    + '<p class="tiny muted" style="margin:12px 0 0">Objectif : 20 à 30 minutes. À la fin, valide ce que tu as travaillé : la séance est horodatée et le récapitulatif peut être envoyé par WhatsApp.</p></div>'
     + '<div class="card"><div class="brand">Pendant la séance</div><ol class="small muted" style="margin:8px 0 0;padding-left:18px;line-height:1.8"><li>Échauffement : gammes et cordes à vide, lentement.</li><li>Le passage qui coince, au métronome.</li><li>Le morceau, puis la phrase difficile.</li><li>Deux minutes de voix ou un quiz de FM.</li></ol></div>';
 }
 function clockText(t) {
@@ -561,9 +563,119 @@ viewSession.after = () => {
     let ms = S.timer.acc || 0; if (S.timer.running) ms += Date.now() - S.timer.start;
     const min = Math.round(ms / 60000);
     S.timer = { acc: 0, start: 0, running: false }; save();
-    if (min >= 1) { logSession(min, "seance", "Séance de travail"); toast("Séance de " + min + " min enregistrée."); go("home"); }
+    if (min >= 1) { go("recap", { min: min }); }
     else { toast("Séance trop courte pour être comptée."); render(); }
   };
+};
+
+/* ---------- VALIDATION DE SÉANCE ET JOURNAL ---------- */
+const BLOCS = ["Échauffement", "Technique", "Morceau", "Formation musicale"];
+let RECAP = { min: 0, blocks: {}, note: "" };
+
+function sessionCode(s) {
+  const str = String(s.id || "") + "|" + String(s.date || "") + "|" + String(s.minutes || 0);
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  const A = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  let n = Math.abs(h), out = "";
+  for (let i = 0; i < 5; i++) { out += A[n % A.length]; n = Math.floor(n / A.length); }
+  return out;
+}
+function sessionBlocks(s) { return Array.isArray(s.blocks) ? s.blocks : []; }
+function sessionTime(s) {
+  if (!s.at) return "";
+  const d = new Date(s.at);
+  return pad(d.getHours()) + "h" + pad(d.getMinutes());
+}
+function sessionText(s) {
+  const heure = sessionTime(s);
+  const blocs = sessionBlocks(s);
+  const idx = S.sessions.findIndex(x => x.id === s.id);
+  const l = [];
+  l.push("🎻 Séance de violon terminée");
+  l.push("Youness · " + fmtDate(s.date) + (heure ? " à " + heure : "") + " · " + s.minutes + " min");
+  l.push("Travaillé : " + (blocs.length ? blocs.join(" · ") : "séance de travail"));
+  if (s.note) l.push("Note : " + s.note);
+  l.push("Séance n°" + (idx >= 0 ? idx + 1 : S.sessions.length) + " · code " + sessionCode(s));
+  return l.join("\n");
+}
+function shareText(text) {
+  if (navigator.share) { try { return navigator.share({ text: text }).catch(() => { }); } catch (e) { } }
+  window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+  return null;
+}
+function weekText() {
+  const out = [];
+  let total = 0, n = 0;
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const iso = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    const day = S.sessions.filter(s => s.date === iso);
+    const min = day.reduce((a, s) => a + s.minutes, 0);
+    total += min; n += day.length;
+    if (min > 0) out.push("• " + dayLabel(iso) + " " + fmtDate(iso) + " : " + min + " min");
+  }
+  return "🎻 Point violon · 7 derniers jours\nYouness · " + total + " min en " + n + " séance" + (n > 1 ? "s" : "") + "\n" + (out.length ? out.join("\n") : "Aucune séance enregistrée.");
+}
+
+function viewRecap(params) {
+  const min = params.min || 0;
+  RECAP = { min: min, blocks: {}, note: "" };
+  return header("Fin de séance", "Valide ce que tu as travaillé aujourd’hui.")
+    + '<div class="card center"><div class="brand">Temps mesuré</div><div class="serif" style="font-size:46px;line-height:1.1;color:var(--amber)">' + min + ' min</div></div>'
+    + '<div class="card"><div class="brand">Ce que tu as travaillé</div><div class="chips" style="margin-top:10px">'
+    + BLOCS.map((b, i) => '<button class="qchip" data-bloc="' + i + '">' + b + '</button>').join("")
+    + '</div><p class="tiny muted" style="margin:10px 0 0">Touche les blocs faits pendant la séance.</p>'
+    + '<div class="field"><label>Un mot sur la séance (facultatif)</label><input type="text" id="recapNote" maxlength="90" placeholder="Ex. : passage du milieu plus lent"></div>'
+    + '<button class="btn primary wide" id="saveRecap">Enregistrer la séance</button>'
+    + '<p class="tiny muted center" style="margin:10px 0 0">La séance s’ajoute au journal horodaté, et le récapitulatif peut être envoyé par WhatsApp.</p></div>'
+    + '<button class="btn ghost wide" id="skipRecap" style="margin-top:10px">Ne pas compter cette séance</button>';
+}
+viewRecap.after = (params) => {
+  const min = params.min || 0;
+  $$("[data-bloc]").forEach(b => b.onclick = () => {
+    const i = b.dataset.bloc;
+    if (RECAP.blocks[i]) { delete RECAP.blocks[i]; b.classList.remove("on"); }
+    else { RECAP.blocks[i] = true; b.classList.add("on"); }
+  });
+  const skip = $("#skipRecap"); if (skip) skip.onclick = () => { go("home"); toast("Séance non comptée."); };
+  const sv = $("#saveRecap");
+  if (sv) sv.onclick = () => {
+    const noteEl = $("#recapNote");
+    const note = noteEl ? noteEl.value.trim() : "";
+    const blocs = BLOCS.filter((b, i) => RECAP.blocks[i]);
+    const s = logSession(min, "seance", "Séance de travail", { blocks: blocs, note: note });
+    if (!s) { toast("Séance trop courte pour être comptée."); go("home"); return; }
+    shareText(sessionText(s));
+    go("journal");
+    toast("Séance de " + min + " min enregistrée.");
+  };
+};
+
+function viewJournal() {
+  const sess = S.sessions.slice().reverse();
+  const d0 = new Date(); d0.setDate(d0.getDate() - 6);
+  const iso0 = d0.getFullYear() + "-" + pad(d0.getMonth() + 1) + "-" + pad(d0.getDate());
+  const recent = S.sessions.filter(s => s.date >= iso0);
+  const totalSem = recent.reduce((a, s) => a + s.minutes, 0);
+  return header("Journal des séances", "Chaque séance terminée est horodatée, avec son code.")
+    + '<div class="grid2"><div class="stat"><b>' + totalSem + '</b><span>min sur 7 jours</span></div><div class="stat"><b>' + recent.length + '</b><span>séances sur 7 jours</span></div></div>'
+    + '<button class="btn primary wide" style="margin-top:12px" id="shareWeek">Envoyer le point de la semaine</button>'
+    + (sess.length
+      ? '<div class="section">Dernières séances</div><div class="list">' + sess.slice(0, 60).map(s => {
+          const h = sessionTime(s);
+          const blocs = sessionBlocks(s);
+          return '<div class="item" style="cursor:default"><div class="thumb ph">🎻</div><div style="flex:1"><div class="t">' + esc(fmtDate(s.date)) + (h ? " · " + h : "") + ' · ' + s.minutes + ' min</div><div class="s">' + (blocs.length ? esc(blocs.join(" · ")) : "Séance de travail") + (s.note ? "<br>" + esc(s.note) : "") + '</div><div class="tiny muted">code ' + sessionCode(s) + '</div></div><button class="btn sm ghost" data-share="' + s.id + '">↗</button></div>';
+        }).join("") + '</div>'
+      : '<div class="empty">Aucune séance enregistrée pour le moment.</div>')
+    + '<p class="tiny muted" style="margin:14px 0 0">Le journal reste sur ce téléphone. Le bouton ↗ prépare un message WhatsApp avec la date, l’heure, la durée et le code de la séance.</p>';
+}
+viewJournal.after = () => {
+  const sw = $("#shareWeek"); if (sw) sw.onclick = () => shareText(weekText());
+  $$("[data-share]").forEach(b => b.onclick = () => {
+    const s = S.sessions.find(x => x.id === b.dataset.share);
+    if (s) shareText(sessionText(s)); else toast("Séance introuvable.");
+  });
 };
 
 /* ---------- STUDIO ---------- */
@@ -1126,6 +1238,7 @@ function viewProgress() {
   const recs = (S.recordings || []).slice().reverse();
   const qs = (S.quizResults || []).slice(-8).reverse();
   return '<h2 style="margin:8px 0 4px;font-size:26px">Progrès</h2><p class="muted small" style="margin:0 0 14px">Tout est enregistré sur ce téléphone, rien n\'est envoyé.</p>'
+    + '<div class="card"><div class="spread"><div><div class="t" style="font-weight:600">Journal des séances</div><div class="s muted tiny">' + S.sessions.length + ' séance' + (S.sessions.length > 1 ? "s" : "") + ' horodatée' + (S.sessions.length > 1 ? "s" : "") + '</div></div><button class="btn sm ghost" id="openJournal">Ouvrir</button></div></div>'
     + '<div class="card"><div class="spread"><div class="brand">Cette semaine</div><span class="badge">' + minutesThisWeek() + ' min</span></div><div class="weekbars">' + week.map(w => '<div class="col"><div class="b" style="height:' + Math.max(3, Math.round(w.min / max * 90)) + '%" title="' + w.min + ' min"></div><div class="d">' + w.d + '</div></div>').join("") + '</div></div>'
     + '<div class="grid3" style="margin-top:12px"><div class="stat"><b>' + S.sessions.length + '</b><span>séances</span></div><div class="stat"><b>' + total + '</b><span>minutes au total</span></div><div class="stat"><b>' + streak() + '</b><span>jours d\'affilée</span></div></div>'
     + '<div class="section">Mes enregistrements</div>'
@@ -1147,6 +1260,7 @@ viewProgress.after = () => {
     await mediaDel(r.mediaId);
     S.recordings = S.recordings.filter(x => x.id !== r.id); save(); render();
   });
+  const oj = $("#openJournal"); if (oj) oj.onclick = () => go("journal");
   const ex = $("#exportBtn");
   if (ex) ex.onclick = () => {
     const data = JSON.stringify({ exported: new Date().toISOString(), sessions: S.sessions, recordings: S.recordings, quiz: S.quizResults, pieces: S.pieces.map(p => ({ title: p.title, composer: p.composer, bpm: p.bpm, targetBpm: p.targetBpm, objective: p.objective })) }, null, 2);
